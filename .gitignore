@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+*.tmp
+*.part
+batch_state.json
+pdfs/
+work/
+.tmp_*/
+.rsync-partial/
+*token*.json
+credentials*.json
+.env
+.DS_Store
