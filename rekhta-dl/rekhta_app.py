@@ -959,17 +959,15 @@ def download_book(
         if not failed_pages:
             break
         sweeps_run = sweep_idx
-        print(
-            f"\n[*] {len(failed_pages)} page(s) failed."
-        )
-        wait_s = 5 if sweep_idx == 1 else min(15, 3 + sweep_idx * 2)
-        print(
-            f"[*] Waiting {wait_s}s before retry sweep {sweep_idx}/{max_sweeps}..."
-        )
+        prev_count = len(failed_pages)
+        print(f"\n[*] {prev_count} page(s) failed.")
+        wait_s = 3 if sweep_idx > 1 else 5
+        print(f"[*] Waiting {wait_s}s before retry sweep {sweep_idx}/{max_sweeps}...")
         time.sleep(wait_s)
+        per_page_retries = 2 if sweep_idx == 1 else 1
         print(
             f"[*] Initiating single-threaded retry sweep {sweep_idx}/{max_sweeps} "
-            "with extended retries..."
+            f"(max_retries={per_page_retries})..."
         )
 
         still_failed = []
@@ -981,14 +979,20 @@ def download_book(
                 pgid,
                 session,
                 output_dir,
-                delay=1.0,
-                max_retries=5,
+                delay=0.5,
+                max_retries=per_page_retries,
             )
             print(f"    Result: {sweep_status}")
             if sweep_status.startswith("failed"):
                 still_failed.append((returned_page_num, pgid))
 
         failed_pages = still_failed
+        if failed_pages and len(failed_pages) == prev_count:
+            print(
+                f"[*] Retry sweep {sweep_idx} recovered 0 new pages; stopping early "
+                "to avoid stalling on permanently missing pages."
+            )
+            break
 
     # --------------------------------------------------------------------------
     # 5. Final Verification
