@@ -6,6 +6,7 @@ Self-contained repo (`osama-website/hindustan`) to download the remaining book q
 
 ## Files
 
+- `colab_sync.py` — one-command Colab entrypoint (`--mode drive` or `--mode rsync` to Obelix / Mac mini)
 - `coordinator.py` — zero-dependency HTTP coordinator + dark-mode live status dashboard (`/` and `/status`), patterned after `obelix:8766`
 - `run_worker.py` — single-command worker supporting **Coordinator**, **Google Drive**, and **direct `rsync`** sync modes
 - `batch_download.py` — multi-process batch downloader with `--sync-dir`, `--delete-after-sync`, and `--max-consecutive-errors`
