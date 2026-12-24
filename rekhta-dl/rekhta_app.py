@@ -584,9 +584,10 @@ def build_compressed_pdf_from_images(image_files, final_pdf_path, expected_pages
                 pass
 
 
-def create_pdf_and_cleanup(output_dir, slug, total_pages, compress=True, pdf_dir="."):
+def create_pdf_and_cleanup(output_dir, slug, total_pages, compress=True, pdf_dir=".", allow_incomplete=False):
     """
-    Create the PDF only if every requested page is present.
+    Create the PDF when all requested pages are present (or with whatever valid
+    pages exist when allow_incomplete=True).
 
     When compress=True (default), writes the lossless grayscale-PNG PDF directly
     from the reconstructed page images, verifies page count, and removes the
@@ -600,7 +601,7 @@ def create_pdf_and_cleanup(output_dir, slug, total_pages, compress=True, pdf_dir
         total_pages,
     )
 
-    if not complete:
+    if not complete and not allow_incomplete:
         print(
             f"[!] Cannot create PDF: {len(problems)} page(s) "
             f"are missing or invalid."
@@ -627,12 +628,22 @@ def create_pdf_and_cleanup(output_dir, slug, total_pages, compress=True, pdf_dir
 
     image_files = collect_page_files(output_dir)
 
-    if len(image_files) != total_pages:
+    if not image_files:
+        print("[!] Cannot create PDF: 0 valid page images found.")
+        return False
+
+    if not allow_incomplete and len(image_files) != total_pages:
         print(
             f"[!] Expected {total_pages} images but found "
             f"{len(image_files)}."
         )
         return False
+
+    if not complete:
+        print(
+            f"[!] Compiling PARTIAL PDF: {len(image_files)}/{total_pages} valid page(s) "
+            f"({len(problems)} missing)."
+        )
 
     safe_slug = safe_filename(slug)
     os.makedirs(pdf_dir, exist_ok=True)
@@ -645,7 +656,7 @@ def create_pdf_and_cleanup(output_dir, slug, total_pages, compress=True, pdf_dir
 
     try:
         if compress:
-            build_compressed_pdf_from_images(image_files, pdf_path, total_pages)
+            build_compressed_pdf_from_images(image_files, pdf_path, len(image_files))
         else:
             with Image.open(image_files[0]) as first_source:
                 first_img = first_source.convert("RGB")
@@ -837,6 +848,9 @@ def download_book(
     compress=True,
     pdf_dir=".",
     book_id=None,
+    allow_incomplete=False,
+    extra_sweeps=0,
+    report_out=None,
 ):
     """Resolve a Rekhta URL, then download, reconstruct, verify, and compile."""
 
@@ -936,32 +950,31 @@ def download_book(
                 )
 
     # --------------------------------------------------------------------------
-    # 4. Final Single-Threaded Sweep
+    # 4. Final Single-Threaded Retry Sweep(s)
     # --------------------------------------------------------------------------
 
-    if failed_pages:
+    max_sweeps = max(1, 1 + int(extra_sweeps))
+    sweeps_run = 0
+    for sweep_idx in range(1, max_sweeps + 1):
+        if not failed_pages:
+            break
+        sweeps_run = sweep_idx
         print(
             f"\n[*] {len(failed_pages)} page(s) failed."
         )
-
+        wait_s = 5 if sweep_idx == 1 else min(15, 3 + sweep_idx * 2)
         print(
-            "[*] Waiting 5s before final sweep..."
+            f"[*] Waiting {wait_s}s before retry sweep {sweep_idx}/{max_sweeps}..."
         )
-
-        time.sleep(5)
-
+        time.sleep(wait_s)
         print(
-            "[*] Initiating single-threaded final sweep "
+            f"[*] Initiating single-threaded retry sweep {sweep_idx}/{max_sweeps} "
             "with extended retries..."
         )
 
         still_failed = []
-
         for page_num, pgid in failed_pages:
-            print(
-                f" -> Retrying Page {page_num}..."
-            )
-
+            print(f" -> Retrying Page {page_num}...")
             returned_page_num, sweep_status = process_single_page(
                 book_id,
                 page_num,
@@ -971,15 +984,9 @@ def download_book(
                 delay=1.0,
                 max_retries=5,
             )
-
-            print(
-                f"    Result: {sweep_status}"
-            )
-
+            print(f"    Result: {sweep_status}")
             if sweep_status.startswith("failed"):
-                still_failed.append(
-                    (returned_page_num, pgid)
-                )
+                still_failed.append((returned_page_num, pgid))
 
         failed_pages = still_failed
 
@@ -991,6 +998,16 @@ def download_book(
         output_dir,
         total_pages,
     )
+
+    valid_files = collect_page_files(output_dir)
+    if isinstance(report_out, dict):
+        report_out.update({
+            "total_pages": total_pages,
+            "valid_pages": len(valid_files),
+            "missing_pages": list(problems),
+            "partial": not complete,
+            "retry_sweeps": sweeps_run,
+        })
 
     if not complete:
         print(
@@ -1010,14 +1027,15 @@ def download_book(
                 + " ..."
             )
 
-        print(
-            "[!] PDF was NOT created."
-        )
-        print(
-            "[!] Temporary images were preserved."
-        )
+        if not allow_incomplete or not valid_files:
+            print("[!] PDF was NOT created.")
+            print("[!] Temporary images were preserved.")
+            return False
 
-        return False
+        print(
+            f"[!] allow_incomplete enabled: saving most complete version "
+            f"({len(valid_files)}/{total_pages} pages)."
+        )
 
     # --------------------------------------------------------------------------
     # 6. Compile PDF & Delete Temporary JPEGs
@@ -1029,6 +1047,7 @@ def download_book(
         total_pages,
         compress=compress,
         pdf_dir=pdf_dir,
+        allow_incomplete=allow_incomplete,
     )
 
 

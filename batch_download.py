@@ -111,6 +111,7 @@ def download_one(
         _WORKER_SESSION = rekhta_app.build_session(pool_size=page_workers + 2)
     session = _WORKER_SESSION
     buf = io.StringIO()
+    report = {}
     t0 = time.time()
     try:
         pages_hint = int(entry.get("pages") or 0)
@@ -126,16 +127,26 @@ def download_one(
                 compress=True,
                 pdf_dir=str(out_dir),
                 book_id=book_id_hint,
+                allow_incomplete=True,
+                extra_sweeps=4,
+                report_out=report,
             )
         elapsed = time.time() - t0
         if ok and pdf_path.exists() and pdf_path.stat().st_size > 0:
-            return {
+            rec = {
                 "slug": slug,
                 "url": url,
                 "status": "ok",
                 "bytes": pdf_path.stat().st_size,
                 "elapsed_s": round(elapsed, 1),
             }
+            if report.get("partial"):
+                rec["partial"] = True
+                rec["valid_pages"] = report.get("valid_pages")
+                rec["total_pages"] = report.get("total_pages")
+                rec["missing_pages"] = report.get("missing_pages", [])
+                rec["retry_sweeps"] = report.get("retry_sweeps", 0)
+            return rec
         return {
             "slug": slug,
             "url": url,
@@ -313,9 +324,19 @@ def main() -> int:
                 current_dir_bytes = dir_size_bytes(out_dir)
             free_gb = disk_free_bytes(out_dir) / 1024**3
             size_mb = res["bytes"] / 1024**2
+            partial_note = ""
+            if res.get("partial"):
+                mp = res.get("missing_pages", [])
+                mp_txt = f"{mp[:10]}{'...' if len(mp) > 10 else ''}"
+                partial_note = (
+                    f" [PARTIAL {res.get('valid_pages')}/{res.get('total_pages')}, "
+                    f"sweeps={res.get('retry_sweeps')}, missing={mp_txt}]"
+                )
+                with open(work_dir / "partial_books.jsonl", "a", encoding="utf-8") as pf:
+                    pf.write(json.dumps(res, ensure_ascii=False) + "\n")
             print(
                 f"[ok={ok} failed={failed} idx={idx}/{len(pending)}] "
-                f"{res['slug']} ({size_mb:.2f} MB in {res['elapsed_s']}s){sync_note} | "
+                f"{res['slug']} ({size_mb:.2f} MB in {res['elapsed_s']}s){partial_note}{sync_note} | "
                 f"dir={current_dir_bytes / 1024**3:.2f} GiB | free={free_gb:.2f} GiB",
                 flush=True,
             )
